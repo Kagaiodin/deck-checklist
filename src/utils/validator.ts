@@ -2,6 +2,7 @@ import type { Card, ErrorQueueItem, DeckToken, DeckAltPrinting, DeckExtraInfo } 
 import { getFrontFaceName, isDualFace } from "./dualface";
 import { pickUsdPrice } from "./deckCost";
 import type { ScryfallUsdPrices } from "./deckCost";
+import { scryfallGet, scryfallPost } from "./scryfallClient";
 
 interface ScryfallCardFace {
   name: string;
@@ -40,28 +41,20 @@ interface ScryfallCollectionResponse {
 }
 
 const SCRYFALL_BATCH_SIZE = 75;
-const SCRYFALL_COLLECTION_URL = "https://api.scryfall.com/cards/collection";
-const SCRYFALL_NAMED_URL = "https://api.scryfall.com/cards/named";
 
 async function fetchFuzzy(name: string): Promise<ScryfallCard | null> {
-  const res = await fetch(`${SCRYFALL_NAMED_URL}?fuzzy=${encodeURIComponent(name)}`);
-  if (!res.ok) return null;
-  return res.json() as Promise<ScryfallCard>;
+  const res = await scryfallGet(`/cards/named?fuzzy=${encodeURIComponent(name)}`);
+  return res.ok ? (res.body as ScryfallCard) : null;
 }
 
-async function fetchBatch(
-  identifiers: { name: string }[]
-): Promise<ScryfallCollectionResponse> {
-  const res = await fetch(SCRYFALL_COLLECTION_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ identifiers })
-  });
+/** One /cards/collection batch. Throws on a failed batch, ScryfallBusyError included. */
+async function fetchBatch<T>(identifiers: object[]): Promise<T> {
+  const res = await scryfallPost("/cards/collection", { identifiers });
   if (!res.ok) {
-    const err = (await res.json()) as ScryfallNotFound;
-    throw new Error(err.details ?? `Scryfall error ${res.status}`);
+    const err = res.body as ScryfallNotFound | null;
+    throw new Error(err?.details ?? `Scryfall error ${res.status}`);
   }
-  return res.json() as Promise<ScryfallCollectionResponse>;
+  return res.body as T;
 }
 
 /**
@@ -145,7 +138,7 @@ export async function validateDecklist(
 
   for (let i = 0; i < identifiers.length; i += SCRYFALL_BATCH_SIZE) {
     const batch = identifiers.slice(i, i + SCRYFALL_BATCH_SIZE);
-    const result = await fetchBatch(batch);
+    const result = await fetchBatch<ScryfallCollectionResponse>(batch);
 
     for (const sc of result.data) {
       const matchName = isDualFace(sc.card_faces)
@@ -174,16 +167,12 @@ export async function validateDecklist(
 
     validated += batch.length;
     onProgress?.({ total, validated });
-
-    // Respect Scryfall's rate limit between batches
-    if (i + SCRYFALL_BATCH_SIZE < identifiers.length) {
-      await new Promise(r => setTimeout(r, 100));
-    }
   }
 
   return { cards: allCards, errors: allErrors };
 }
 
+/** Tokens and alternate printings for a Deck's cards. Rejects if any batch fails. */
 export async function enrichDeckExtraInfo(cards: Card[]): Promise<DeckExtraInfo> {
   const ids = cards.map(c => ({ id: c.id }));
   const batches: { id: string }[][] = [];
@@ -193,13 +182,7 @@ export async function enrichDeckExtraInfo(cards: Card[]): Promise<DeckExtraInfo>
 
   const allResults: ScryfallCard[] = [];
   for (const batch of batches) {
-    const res = await fetch(SCRYFALL_COLLECTION_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ identifiers: batch }),
-    });
-    if (!res.ok) continue;
-    const data = await res.json() as { data?: ScryfallCard[] };
+    const data = await fetchBatch<{ data?: ScryfallCard[] }>(batch);
     allResults.push(...(data.data ?? []));
   }
 

@@ -247,6 +247,28 @@ describe("refreshPrices", () => {
     await waitFor(() => expect(result.current.refreshStatus).toBe("idle"));
   });
 
+  it("reports busy and flags every card stale when Scryfall refuses twice", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 429, headers: new Headers(), json: async () => ({}) }));
+      const { result } = renderHook(() => useTrade());
+      act(() => result.current.addCard("mine", card()));
+      let outcome: { busy: boolean } | undefined;
+      await act(async () => {
+        const p = result.current.refreshPrices().then(r => { outcome = r; });
+        await vi.advanceTimersByTimeAsync(31_000);
+        await p;
+      });
+      expect(outcome).toEqual({ busy: true });
+      const [only] = result.current.trade.mine.cards;
+      expect(only.basePrice).toBe(10);
+      expect(result.current.staleIds.has(only.id)).toBe(true);
+      expect(result.current.refreshStatus).toBe("idle");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("is disabled for read-only trades", async () => {
     const f = vi.fn();
     vi.stubGlobal("fetch", f);

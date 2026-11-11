@@ -1,4 +1,5 @@
 import type { Card, Deck } from "../types/index";
+import { scryfallPost, ScryfallBusyError } from "./scryfallClient";
 
 // Scryfall price fields come back as decimal strings, or null when no price exists.
 export interface ScryfallUsdPrices {
@@ -7,7 +8,6 @@ export interface ScryfallUsdPrices {
 }
 
 const SCRYFALL_BATCH_SIZE = 75;
-const SCRYFALL_COLLECTION_URL = "https://api.scryfall.com/cards/collection";
 const STALE_AFTER_MS = 24 * 60 * 60 * 1000;
 
 // Decks carry no finish, so use the nonfoil price and only fall back to foil
@@ -81,6 +81,7 @@ export interface PriceRefreshResult {
   // Cards from a failed batch are absent so the caller keeps their prior price.
   prices: Record<string, number | null>;
   ok: boolean; // false if any batch failed
+  busy: boolean; // Scryfall refused a batch twice (HTTP 429); the batches after it weren't sent
 }
 
 export async function refreshDeckPrices(cards: Card[]): Promise<PriceRefreshResult> {
@@ -91,18 +92,15 @@ export async function refreshDeckPrices(cards: Card[]): Promise<PriceRefreshResu
   for (let i = 0; i < ids.length; i += SCRYFALL_BATCH_SIZE) {
     const identifiers = ids.slice(i, i + SCRYFALL_BATCH_SIZE).map(id => ({ id }));
     try {
-      const res = await fetch(SCRYFALL_COLLECTION_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ identifiers }),
-      });
+      const res = await scryfallPost("/cards/collection", { identifiers });
       if (!res.ok) { ok = false; continue; }
-      const body = await res.json() as { data?: { id: string; prices?: ScryfallUsdPrices }[] };
-      for (const sc of body.data ?? []) prices[sc.id] = pickUsdPrice(sc.prices) ?? null;
-    } catch {
+      const body = res.body as { data?: { id: string; prices?: ScryfallUsdPrices }[] } | null;
+      for (const sc of body?.data ?? []) prices[sc.id] = pickUsdPrice(sc.prices) ?? null;
+    } catch (e) {
+      if (e instanceof ScryfallBusyError) return { prices, ok: false, busy: true };
       ok = false;
     }
   }
 
-  return { prices, ok };
+  return { prices, ok, busy: false };
 }

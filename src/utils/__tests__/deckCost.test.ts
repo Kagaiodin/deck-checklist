@@ -250,8 +250,20 @@ describe("refreshDeckPrices", () => {
     vi.unstubAllGlobals();
   });
 
-  function mockFetchOnce(body: unknown, ok = true) {
-    (fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok, json: async () => body });
+  function mockFetchOnce(body: unknown, ok = true, status = ok ? 200 : 500) {
+    (fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok, status, headers: new Headers(), json: async () => body });
+  }
+
+  /** Runs a refresh with fake timers, past the client's pacing gaps and any 429 pause. */
+  async function refreshWithFakeTimers(cards: Card[]) {
+    vi.useFakeTimers();
+    try {
+      const p = refreshDeckPrices(cards);
+      await vi.runAllTimersAsync();
+      return await p;
+    } finally {
+      vi.useRealTimers();
+    }
   }
 
   it("returns prices keyed by card id", async () => {
@@ -272,7 +284,7 @@ describe("refreshDeckPrices", () => {
     mockFetchOnce({ data: [] });
     mockFetchOnce({ data: [] });
     mockFetchOnce({ data: [] });
-    await refreshDeckPrices(cards);
+    await refreshWithFakeTimers(cards);
     const calls = (fetch as ReturnType<typeof vi.fn>).mock.calls;
     expect(calls).toHaveLength(3);
     const sizes = calls.map(c => JSON.parse(c[1].body).identifiers.length);
@@ -283,9 +295,20 @@ describe("refreshDeckPrices", () => {
     const cards = Array.from({ length: 80 }, (_, i) => makeCard({ id: `c${i}` }));
     mockFetchOnce({ data: [{ id: "c0", prices: { usd: "1.00" } }] });
     mockFetchOnce({}, false);
-    const r = await refreshDeckPrices(cards);
+    const r = await refreshWithFakeTimers(cards);
     expect(r.prices).toEqual({ c0: 1 });
     expect(r.ok).toBe(false);
+    expect(r.busy).toBe(false);
+  });
+
+  it("stops and reports busy when Scryfall refuses a batch twice, keeping earlier batches", async () => {
+    const cards = Array.from({ length: 160 }, (_, i) => makeCard({ id: `c${i}` }));
+    mockFetchOnce({ data: [{ id: "c0", prices: { usd: "1.00" } }] });
+    mockFetchOnce({}, false, 429);
+    mockFetchOnce({}, false, 429);
+    const r = await refreshWithFakeTimers(cards);
+    expect(r).toEqual({ prices: { c0: 1 }, ok: false, busy: true });
+    expect(fetch).toHaveBeenCalledTimes(3); // the third batch is never sent
   });
 
   it("survives a network error without throwing", async () => {
@@ -298,6 +321,6 @@ describe("refreshDeckPrices", () => {
   it("does not call fetch for an empty deck", async () => {
     const r = await refreshDeckPrices([]);
     expect(fetch).not.toHaveBeenCalled();
-    expect(r).toEqual({ prices: {}, ok: true });
+    expect(r).toEqual({ prices: {}, ok: true, busy: false });
   });
 });

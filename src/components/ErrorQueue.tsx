@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import type { ErrorQueueItem } from "../types/index";
+import { autocomplete } from "../utils/scryfallSearch";
 
 interface Props {
   errors: ErrorQueueItem[];
@@ -32,14 +33,9 @@ export function ErrorQueue({ errors, onRemap, onDismiss }: Props) {
   );
 }
 
-async function fetchSuggestions(query: string): Promise<string[]> {
-  if (query.length < 2) return [];
-  const res = await fetch(
-    `https://api.scryfall.com/cards/autocomplete?q=${encodeURIComponent(query)}`
-  );
-  if (!res.ok) return [];
-  const data = await res.json() as { data: string[] };
-  return data.data;
+/** Suggestions for the remap input; empty on any failure (best-effort UI). */
+function fetchSuggestions(query: string): Promise<string[]> {
+  return autocomplete(query).catch(() => []);
 }
 
 function ErrorRow({

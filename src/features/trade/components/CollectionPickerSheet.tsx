@@ -48,8 +48,10 @@ export function CollectionPickerSheet({ collection, decks, onAdd, onClose }: Col
     setAdding(true);
     const chosen = collectionEntries(collection).filter((e) => selected[e.id]);
     const known = chosen.filter((e) => e.printing.set && e.printing.collectorNumber);
+    // A busy Scryfall adds the cards unpriced, as a failed batch already does.
     const prices = known.length
       ? await fetchPrices(known.map((e) => ({ set: e.printing.set!, collectorNumber: e.printing.collectorNumber! })))
+        .catch(() => new Map<string, ScryfallPrinting>())
       : new Map<string, ScryfallPrinting>();
 
     const cards = await Promise.all(

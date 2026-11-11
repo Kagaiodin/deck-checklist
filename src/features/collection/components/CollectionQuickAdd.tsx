@@ -1,4 +1,5 @@
 import { useState, useRef } from "react";
+import { autocomplete } from "../../../utils/scryfallSearch";
 
 interface Props {
   onAdd: (name: string, qty: number, foil: boolean) => void;
@@ -19,11 +20,7 @@ export function CollectionQuickAdd({ onAdd, onCancel }: Props) {
   async function fetchSuggestions(q: string) {
     if (q.length < 2) { setSuggestions([]); return; }
     try {
-      const res  = await fetch(
-        `https://api.scryfall.com/cards/autocomplete?q=${encodeURIComponent(q)}`
-      );
-      const data = await res.json() as { data: string[] };
-      setSuggestions(data.data?.slice(0, 8) ?? []);
+      setSuggestions((await autocomplete(q)).slice(0, 8));
       setAutocompleteError(false);
     } catch {
       setSuggestions([]);

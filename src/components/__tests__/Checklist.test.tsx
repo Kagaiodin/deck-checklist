@@ -510,7 +510,7 @@ describe("Checklist — edit mode", () => {
 
   describe("add card row", () => {
     beforeEach(() => {
-      vi.stubGlobal("fetch", vi.fn(async () => ({ json: async () => ({ data: ["Sol Ring", "Sol Talisman"] }) })));
+      vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ data: ["Sol Ring", "Sol Talisman"] }) })));
     });
 
     it("names the quantity input (#171)", () => {

@@ -1,7 +1,7 @@
 import type { Finish } from "../types/trade";
 import type { ScryfallPrices } from "./tradePricing";
+import { scryfallGet, scryfallPost, ScryfallBusyError } from "./scryfallClient";
 
-const BASE = "https://api.scryfall.com";
 const BATCH_SIZE = 75;
 
 interface ScryfallImageUris { small?: string; normal?: string }
@@ -44,24 +44,31 @@ export function toScryfallPrinting(raw: ScryfallPrintingRaw): ScryfallPrinting {
   };
 }
 
-/** Card-name autocomplete. Empty for short input; empty on any failure (best-effort UI). */
+/**
+ * Card-name autocomplete. Empty for short input; empty on any Scryfall failure, busy included
+ * (best-effort UI). An abort still rejects, so a stale query can be told apart from "no match".
+ */
 export async function autocomplete(query: string, signal?: AbortSignal): Promise<string[]> {
   const q = query.trim();
   if (q.length < 2) return [];
-  const res = await fetch(`${BASE}/cards/autocomplete?q=${encodeURIComponent(q)}`, { signal });
+  let res;
+  try {
+    res = await scryfallGet(`/cards/autocomplete?q=${encodeURIComponent(q)}`, { signal });
+  } catch (e) {
+    if (e instanceof ScryfallBusyError) return [];
+    throw e;
+  }
   if (!res.ok) return [];
-  const body = (await res.json()) as { data?: string[] };
-  return body.data ?? [];
+  return (res.body as { data?: string[] } | null)?.data ?? [];
 }
 
 /** Every printing of an exact card name, newest first. Empty when nothing matches (Scryfall 404). */
 export async function searchPrintings(name: string, signal?: AbortSignal): Promise<ScryfallPrinting[]> {
   const q = encodeURIComponent(`!"${name.replace(/"/g, "")}"`);
-  const res = await fetch(`${BASE}/cards/search?q=${q}&unique=prints&order=released`, { signal });
+  const res = await scryfallGet(`/cards/search?q=${q}&unique=prints&order=released`, { signal });
   if (res.status === 404) return [];
   if (!res.ok) throw new Error(`Scryfall error ${res.status}`);
-  const body = (await res.json()) as { data?: ScryfallPrintingRaw[] };
-  return (body.data ?? []).map(toScryfallPrinting);
+  return ((res.body as { data?: ScryfallPrintingRaw[] } | null)?.data ?? []).map(toScryfallPrinting);
 }
 
 export interface PriceLookup {
@@ -76,33 +83,29 @@ export const priceKey = (l: PriceLookup) => l.scryfallId || `${l.set.toLowerCase
 /**
  * Batch-fetches current prices via POST /cards/collection, 75 per request.
  * Returns a map keyed by `priceKey`. Batches that fail are simply absent from the map so the
- * caller can leave the prior price and mark those rows stale.
+ * caller can leave the prior price and mark those rows stale. Rejects with ScryfallBusyError when
+ * Scryfall refuses a batch twice; the batches already fetched are dropped then.
  */
 export async function fetchPrices(lookups: PriceLookup[]): Promise<Map<string, ScryfallPrinting>> {
   const out = new Map<string, ScryfallPrinting>();
   for (let i = 0; i < lookups.length; i += BATCH_SIZE) {
     const chunk = lookups.slice(i, i + BATCH_SIZE);
     try {
-      const res = await fetch(`${BASE}/cards/collection`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          identifiers: chunk.map((l) =>
-            l.scryfallId ? { id: l.scryfallId } : { set: l.set.toLowerCase(), collector_number: l.collectorNumber }
-          ),
-        }),
+      const res = await scryfallPost("/cards/collection", {
+        identifiers: chunk.map((l) =>
+          l.scryfallId ? { id: l.scryfallId } : { set: l.set.toLowerCase(), collector_number: l.collectorNumber }
+        ),
       });
       if (!res.ok) continue;
-      const body = (await res.json()) as { data?: ScryfallPrintingRaw[] };
-      for (const raw of body.data ?? []) {
+      for (const raw of (res.body as { data?: ScryfallPrintingRaw[] } | null)?.data ?? []) {
         const p = toScryfallPrinting(raw);
         out.set(p.scryfallId, p);
         out.set(`${p.set.toLowerCase()}:${p.collectorNumber}`, p);
       }
-    } catch {
+    } catch (e) {
+      if (e instanceof ScryfallBusyError) throw e;
       /* leave this batch absent */
     }
-    if (i + BATCH_SIZE < lookups.length) await new Promise((r) => setTimeout(r, 100));
   }
   return out;
 }

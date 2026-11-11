@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { CollectionQuickAdd } from "../components/CollectionQuickAdd";
 
 function stubAutocomplete(names: string[]) {
-  const fetchMock = vi.fn(async () => ({ json: async () => ({ data: names }) }));
+  const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ data: names }) }));
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
