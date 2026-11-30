@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { Finish } from "../../types/trade";
 import { autocomplete, searchPrintings, fetchPrices, toScryfallPrinting, priceKey } from "../scryfallSearch";
+import { ScryfallBusyError } from "../scryfallClient";
 
 const raw = (over = {}) => ({
   id: "id1", name: "Sol Ring", set: "cmd", set_name: "Commander", collector_number: "1",
@@ -9,7 +10,14 @@ const raw = (over = {}) => ({
 });
 
 const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
-const fail = (status: number) => ({ ok: false, status, json: async () => ({}) }) as Response;
+const fail = (status: number) => ({ ok: false, status, headers: new Headers(), json: async () => ({}) }) as Response;
+
+/** Runs `p` with fake timers through Scryfall's 30-second 429 pause. */
+async function throughPause<T>(p: Promise<T>): Promise<PromiseSettledResult<T>> {
+  const settled = Promise.allSettled([p]);
+  await vi.advanceTimersByTimeAsync(31_000);
+  return (await settled)[0];
+}
 
 let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
@@ -46,6 +54,12 @@ describe("autocomplete", () => {
   it("returns [] on a non-ok response", async () => {
     fetchMock.mockResolvedValue(fail(500));
     expect(await autocomplete("sol")).toEqual([]);
+  });
+  it("returns [] when Scryfall is busy", async () => {
+    vi.useFakeTimers();
+    fetchMock.mockResolvedValue(fail(429));
+    expect(await throughPause(autocomplete("sol"))).toEqual({ status: "fulfilled", value: [] });
+    vi.useRealTimers();
   });
 });
 
@@ -92,6 +106,13 @@ describe("fetchPrices", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string).identifiers).toHaveLength(75);
     expect(map.size).toBe(2); // only the second batch landed
+  });
+  it("rejects with a busy error when Scryfall refuses twice", async () => {
+    vi.useFakeTimers();
+    fetchMock.mockResolvedValue(fail(429));
+    const result = await throughPause(fetchPrices([{ set: "cmd", collectorNumber: "1" }]));
+    vi.useRealTimers();
+    expect(result).toMatchObject({ status: "rejected", reason: expect.any(ScryfallBusyError) });
   });
   it("survives a network error", async () => {
     fetchMock.mockRejectedValue(new Error("offline"));

@@ -1,3 +1,5 @@
+import { scryfallPost } from "./scryfallClient";
+
 export interface PartnerCardInfo {
   name: string;
   keywords: string[];
@@ -82,13 +84,11 @@ export function checkPartnerPair(nameA: string, nameB: string): Promise<boolean 
   if (hit) return hit;
   const p = (async (): Promise<boolean | null> => {
     try {
-      const res = await fetch("https://api.scryfall.com/cards/collection", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ identifiers: [{ name: nameA }, { name: nameB }] }),
-      });
+      const res = await scryfallPost<{ data?: ScryfallPartnerCard[]; not_found?: unknown[] }>(
+        "/cards/collection", { identifiers: [{ name: nameA }, { name: nameB }] },
+      );
       if (!res.ok) return null;
-      const body = (await res.json()) as { data?: ScryfallPartnerCard[]; not_found?: unknown[] };
+      const body = res.body ?? {};
       if (!body.data || body.data.length !== 2 || (body.not_found?.length ?? 0) > 0) return null;
       return evaluatePartnerPair(toInfo(body.data[0]), toInfo(body.data[1]));
     } catch {

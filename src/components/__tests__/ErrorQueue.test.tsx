@@ -82,7 +82,7 @@ describe("ErrorQueue", () => {
     render(<ErrorQueue errors={errors} onRemap={vi.fn()} onDismiss={vi.fn()} />);
     await user.click(screen.getAllByRole("button", { name: "Remap" })[0]);
     await waitFor(() => expect(screen.getByText("Lightning Helix")).toBeInTheDocument());
-    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("autocomplete?q=Lightnin"));
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("autocomplete?q=Lightnin"), expect.anything());
 
     await user.pointer({ keys: "[MouseLeft>]", target: screen.getByText("Lightning Helix") });
     expect(screen.getByRole("textbox")).toHaveValue("Lightning Helix");

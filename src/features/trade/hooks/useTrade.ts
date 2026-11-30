@@ -11,6 +11,7 @@ import {
 } from "../../../types/trade";
 import { basePriceFor, fairness, isSideEmpty, sideTotals } from "../../../utils/tradePricing";
 import { fetchPrices, priceKey } from "../../../utils/scryfallSearch";
+import { ScryfallBusyError } from "../../../utils/scryfallClient";
 import type { ScryfallPrinting } from "../../../utils/scryfallSearch";
 import { normalizeSet } from "../../../utils/printing";
 import { TRADE_STORAGE_KEY } from "../../../store/storageKeys";
@@ -247,14 +248,22 @@ export function useTrade(initial?: Trade) {
   const tradeRef = useRef(trade);
   tradeRef.current = trade;
 
-  const refreshPrices = useCallback(async () => {
+  /** Reprices every card. `busy` when Scryfall refused (HTTP 429): prices are kept, all flagged stale. */
+  const refreshPrices = useCallback(async (): Promise<{ busy: boolean }> => {
     const current = tradeRef.current;
-    if (current.readOnly) return;
+    if (current.readOnly) return { busy: false };
     const cards = [...current.mine.cards, ...current.theirs.cards];
-    if (cards.length === 0) return;
+    if (cards.length === 0) return { busy: false };
     setRefreshStatus("loading");
     try {
-      const prices = await fetchPrices(cards.map((c) => ({ scryfallId: c.scryfallId || undefined, set: c.set, collectorNumber: c.collectorNumber })));
+      let prices;
+      try {
+        prices = await fetchPrices(cards.map((c) => ({ scryfallId: c.scryfallId || undefined, set: c.set, collectorNumber: c.collectorNumber })));
+      } catch (e) {
+        if (!(e instanceof ScryfallBusyError)) throw e;
+        setStaleIds(new Set(cards.map((c) => c.id)));
+        return { busy: true };
+      }
       dispatch({ type: "applyPrices", prices, at: Date.now() });
       // Anything the lookup didn't return keeps its old price and is flagged stale.
       const stale = new Set<string>();
@@ -262,6 +271,7 @@ export function useTrade(initial?: Trade) {
         if (!prices.has(priceKey(c)) && !prices.has(`${c.set.toLowerCase()}:${c.collectorNumber}`)) stale.add(c.id);
       }
       setStaleIds(stale);
+      return { busy: false };
     } finally {
       setRefreshStatus("idle");
     }

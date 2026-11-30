@@ -11,6 +11,7 @@ import { useMediaQuery } from "../hooks/useMediaQuery";
 import { usePartnerCheck } from "../hooks/usePartnerCheck";
 import { isCommanderFormat } from "../utils/commander";
 import { MAX_COMMANDERS } from "../store/decks";
+import { autocomplete } from "../utils/scryfallSearch";
 
 
 const SEGMENT_SOURCES: Array<{ key: AcquisitionSource | "untagged"; color: string; bg: string; label: string }> = [
@@ -138,9 +139,7 @@ function AddCardRow({ onAdd }: { onAdd: (name: string) => Promise<{ success: boo
   async function fetchSuggestions(q: string) {
     if (q.length < 2) { setSuggestions([]); return; }
     try {
-      const res = await fetch(`https://api.scryfall.com/cards/autocomplete?q=${encodeURIComponent(q)}`);
-      const data = await res.json() as { data: string[] };
-      setSuggestions(data.data?.slice(0, 8) ?? []);
+      setSuggestions((await autocomplete(q)).slice(0, 8));
     } catch {
       setSuggestions([]);
     }

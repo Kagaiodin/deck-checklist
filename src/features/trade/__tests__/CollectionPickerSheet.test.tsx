@@ -3,6 +3,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CollectionPickerSheet } from "../components/CollectionPickerSheet";
 import * as scryfall from "../../../utils/scryfallSearch";
+import { ScryfallBusyError } from "../../../utils/scryfallClient";
 import type { Collection, Deck } from "../../../types/index";
 
 vi.mock("../../../utils/scryfallSearch", async (orig) => ({
@@ -93,6 +94,16 @@ describe("CollectionPickerSheet", () => {
     expect(onAdd.mock.calls[0][0]).toEqual([
       expect.objectContaining({ name: "Sol Ring", scryfallId: "p1", set: "cmm", collectorNumber: "410", finish: "nonfoil", condition: "NM", quantity: 2, basePrice: 1.6, source: "collection", imageUrl: "sol.jpg" }),
     ]);
+  });
+
+  it("adds the cards unpriced and reports Scryfall busy when prices are refused", async () => {
+    fetchPricesMock.mockRejectedValue(new ScryfallBusyError());
+    const { onAdd } = setup();
+    await userEvent.click(screen.getAllByRole("button", { name: "Add Sol Ring" })[0]);
+    await userEvent.click(screen.getByRole("button", { name: "Add to My offer" }));
+    await vi.waitFor(() => expect(onAdd).toHaveBeenCalled());
+    expect(onAdd.mock.calls[0][0][0]).toMatchObject({ name: "Sol Ring", basePrice: null });
+    expect(onAdd.mock.calls[0][1]).toEqual({ scryfallBusy: true });
   });
 
   it("prices a foil printing from the foil price", async () => {

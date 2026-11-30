@@ -6,6 +6,7 @@ import { DeckProvider, useDecks } from "./store/decks";
 import { parseDecklist } from "./utils/parser";
 import { enrichDeckExtraInfo } from "./utils/validator";
 import { refreshDeckPrices, needsPriceRefresh } from "./utils/deckCost";
+import { ScryfallBusyError, SCRYFALL_BUSY_MESSAGE } from "./utils/scryfallClient";
 import { useLocalStorage } from "./hooks/useLocalStorage";
 import { useOrders } from "./features/orders/useOrders";
 import { useTradeLedger } from "./features/transactions/ledger/useTradeLedger";
@@ -60,6 +61,8 @@ const TRADE_RETURN: Record<TradeOrigin, { view: "collection" | "transactions"; s
   // A share link opens on Binder, so back lands there too.
   link: { view: "transactions", subTab: "binder" },
 };
+
+const SCRYFALL_BUSY_TOAST: ToastInput = { title: SCRYFALL_BUSY_MESSAGE, variant: "warn", autoDismiss: 5000 };
 
 const isTradePath = () => /^\/trade\/?$/.test(window.location.pathname);
 
@@ -194,7 +197,8 @@ function AppInner() {
     if (pricingAttemptedRef.current.has(id) || !needsPriceRefresh(activeDeck, Date.now())) return;
     pricingAttemptedRef.current.add(id);
     setPricingDeckIds(prev => new Set(prev).add(id));
-    refreshDeckPrices(activeDeck.cards).then(({ prices, ok }) => {
+    refreshDeckPrices(activeDeck.cards).then(({ prices, ok, busy }) => {
+      if (busy) showToast(SCRYFALL_BUSY_TOAST);
       if (Object.keys(prices).length === 0) return;
       dispatch({ type: "SET_DECK_PRICES", payload: { deckId: id, prices, updatedAt: ok ? Date.now() : undefined } });
     }).finally(() => {
@@ -225,6 +229,10 @@ function AppInner() {
     setEnrichingDeckIds(prev => new Set(prev).add(id));
     enrichDeckExtraInfo(cards).then(extraInfo => {
       dispatch({ type: "SET_EXTRA_INFO", payload: { deckId: id, extraInfo } });
+    }, (e: unknown) => {
+      showToast(e instanceof ScryfallBusyError
+        ? SCRYFALL_BUSY_TOAST
+        : { title: "Couldn't load Extra Info", sub: "Tokens and alternate printings are missing for this deck.", variant: "warn", autoDismiss: 5000 });
     }).finally(() => {
       setEnrichingDeckIds(prev => { const next = new Set(prev); next.delete(id); return next; });
     });

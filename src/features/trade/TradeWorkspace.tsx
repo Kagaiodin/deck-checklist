@@ -6,6 +6,7 @@ import type { LogTradeResult } from "../transactions/ledger/useTradeLedger";
 import { LogTradeSheet } from "../transactions/ledger/LogTradeSheet";
 import { basePriceFor, isSideEmpty, unitPrice } from "../../utils/tradePricing";
 import { fetchPrices, priceKey } from "../../utils/scryfallSearch";
+import { ScryfallBusyError, SCRYFALL_BUSY_MESSAGE } from "../../utils/scryfallClient";
 import { buildShareUrl, encodeTrade, isShareUrlTooLong, tradeToText } from "../../utils/tradeShare";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { loadLocalTrade, useTrade, type SideKey } from "./hooks/useTrade";
@@ -119,19 +120,26 @@ export function TradeWorkspace({ initial, snapshotAt, collection, decks, onForke
     showToast(`Added ${card.name}`);
   }
 
-  function addFromCollection(cards: Omit<TradeCard, "id">[]) {
+  function addFromCollection(cards: Omit<TradeCard, "id">[], { scryfallBusy }: { scryfallBusy: boolean }) {
     t.addCards("mine", cards);
     setSheet(null);
     const unpriced = cards.filter((c) => c.basePrice === null).length;
     showToast(
-      `Added ${cards.length} from collection${unpriced ? ` · ${unpriced} without a price` : ""}`,
+      `Added ${cards.length} from collection${unpriced ? ` · ${unpriced} without a price` : ""}${scryfallBusy ? `. ${SCRYFALL_BUSY_MESSAGE}` : ""}`,
       { label: "Undo", onClick: () => tRef.current.undo() }
     );
   }
 
   /** Changing finish means a different Scryfall price, so re-fetch before applying it. */
   async function changeFinish(side: SideKey, card: TradeCard, finish: Finish) {
-    const prices = await fetchPrices([{ scryfallId: card.scryfallId || undefined, set: card.set, collectorNumber: card.collectorNumber }]);
+    let prices;
+    try {
+      prices = await fetchPrices([{ scryfallId: card.scryfallId || undefined, set: card.set, collectorNumber: card.collectorNumber }]);
+    } catch (e) {
+      if (!(e instanceof ScryfallBusyError)) throw e;
+      showToast(SCRYFALL_BUSY_MESSAGE);
+      return;
+    }
     const p = prices.get(priceKey(card)) ?? prices.get(`${card.set.toLowerCase()}:${card.collectorNumber}`);
     if (!p) {
       showToast(`Couldn't load the ${FINISH_LABEL[finish].toLowerCase()} price. Try again.`);
@@ -283,7 +291,7 @@ export function TradeWorkspace({ initial, snapshotAt, collection, decks, onForke
       onAddBalance={addBalance}
       onAddCash={(side) => t.addCash(side, 0)}
       onSetSettings={t.setSettings}
-      onRefresh={() => void t.refreshPrices()}
+      onRefresh={() => void t.refreshPrices().then(({ busy }) => { if (busy) showToast(SCRYFALL_BUSY_MESSAGE); })}
       onJumpToMissing={jumpToMissing}
       onUndo={t.undo}
       onRedo={t.redo}

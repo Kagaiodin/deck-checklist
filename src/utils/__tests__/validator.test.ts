@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { pickCardColors, validateDecklist, enrichDeckExtraInfo } from "../validator";
+import { ScryfallBusyError } from "../scryfallClient";
 
 // ── pickCardColors ────────────────────────────────────────────────────────────
 //
@@ -130,6 +131,8 @@ function mockFetch(batchResponse: BatchResponse, fuzzyCard?: ScryfallCard | null
     })
   );
 }
+
+const tooMany = () => ({ ok: false, status: 429, headers: new Headers(), json: async () => ({}) });
 
 beforeEach(() => vi.clearAllMocks());
 afterEach(() => vi.unstubAllGlobals());
@@ -419,6 +422,20 @@ describe("validateDecklist", () => {
     ).rejects.toThrow("Scryfall error 503");
   });
 
+  it("rejects with a busy error when Scryfall refuses twice", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal("fetch", vi.fn(async () => tooMany()));
+      const settled = expect(validateDecklist([{ count: 1, name: "Lightning Bolt" }])).rejects.toThrow(
+        "Scryfall is busy, try again shortly",
+      );
+      await vi.advanceTimersByTimeAsync(31_000);
+      await settled;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   // ── Edge cases ────────────────────────────────────────────────────────────────
 
   it("returns empty results without calling fetch for an empty input list", async () => {
@@ -432,11 +449,10 @@ describe("validateDecklist", () => {
 
   // ── Multi-batch rate-limit ─────────────────────────────────────────────────────
   //
-  // When there are more than SCRYFALL_BATCH_SIZE (75) unique card names,
-  // validateDecklist inserts a 100 ms delay between batches (validator.ts:167).
-  // We use fake timers so the test doesn't actually wait 100 ms.
+  // When there are more than SCRYFALL_BATCH_SIZE (75) unique card names, the batches go out
+  // separately; the Scryfall client spaces them. Fake timers skip that wait.
 
-  it("fires the rate-limit delay between batches when input exceeds SCRYFALL_BATCH_SIZE", async () => {
+  it("sends one batch per SCRYFALL_BATCH_SIZE cards", async () => {
     vi.useFakeTimers();
     try {
       // 76 unique cards → batch 1 (cards 0-74) + setTimeout + batch 2 (card 75)
@@ -461,7 +477,7 @@ describe("validateDecklist", () => {
       const input = Array.from({ length: 76 }, (_, i) => ({ count: 1, name: `Card ${i}` }));
       const promise = validateDecklist(input);
 
-      // Fire the inter-batch setTimeout (and flush all resulting microtasks)
+      // Run past the client's pacing gap (and flush all resulting microtasks)
       await vi.runAllTimersAsync();
 
       const { cards, errors } = await promise;
@@ -529,10 +545,20 @@ describe("enrichDeckExtraInfo", () => {
     expect(typeof info.enrichedAt).toBe("number");
   });
 
-  it("skips batches that fail and still returns a result", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, json: async () => ({}) })));
-    const info = await enrichDeckExtraInfo([card("a")]);
-    expect(info.tokens).toEqual([]);
-    expect(info.altPrintings).toEqual([]);
+  it("rejects when a batch fails instead of returning partial extras", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}) })));
+    await expect(enrichDeckExtraInfo([card("a")])).rejects.toThrow("Scryfall error 500");
+  });
+
+  it("rejects with a busy error when Scryfall refuses twice", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal("fetch", vi.fn(async () => tooMany()));
+      const settled = expect(enrichDeckExtraInfo([card("a")])).rejects.toThrow(ScryfallBusyError);
+      await vi.advanceTimersByTimeAsync(31_000);
+      await settled;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
