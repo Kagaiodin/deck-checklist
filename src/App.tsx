@@ -232,7 +232,7 @@ function AppInner() {
     }, (e: unknown) => {
       showToast(e instanceof ScryfallBusyError
         ? SCRYFALL_BUSY_TOAST
-        : { title: "Couldn't load deck extras", sub: "Tokens and alternate printings are missing for this deck.", variant: "warn", autoDismiss: 5000 });
+        : { title: "Couldn't load Extra Info", sub: "Tokens and alternate printings are missing for this deck.", variant: "warn", autoDismiss: 5000 });
     }).finally(() => {
       setEnrichingDeckIds(prev => { const next = new Set(prev); next.delete(id); return next; });
     });

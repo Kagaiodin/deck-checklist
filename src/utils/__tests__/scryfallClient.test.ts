@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { scryfallGet, scryfallPost, ScryfallBusyError, CACHE_LIMIT } from "../scryfallClient";
+import { scryfallGet, scryfallPost, ScryfallBusyError, CACHE_LIMIT, REQUEST_TIMEOUT_MS } from "../scryfallClient";
 
 const ok = (body: unknown = {}) => ({ ok: true, status: 200, headers: new Headers(), json: async () => body }) as Response;
 
@@ -162,10 +162,17 @@ describe("abort", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("hands the signal to fetch so an in-flight request can be cancelled", async () => {
+  it("cancels a request in flight when its signal aborts", async () => {
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+    }));
     const ctrl = new AbortController();
-    await scryfallGet("/cards/autocomplete?q=sol", { signal: ctrl.signal });
-    expect(fetchMock.mock.calls[0][1]).toMatchObject({ signal: ctrl.signal });
+    const req = scryfallGet("/cards/autocomplete?q=sol", { signal: ctrl.signal });
+    const settled = expect(req).rejects.toMatchObject({ name: "AbortError" });
+    await vi.advanceTimersByTimeAsync(0);
+    ctrl.abort();
+    await settled;
+    expect((fetchMock.mock.calls[0][1] as RequestInit).signal?.aborted).toBe(true);
   });
 
   it("lets the next request go once an aborted one is dropped", async () => {
@@ -174,5 +181,57 @@ describe("abort", () => {
     await expect(scryfallGet("/cards/autocomplete?q=sol", { signal: ctrl.signal })).rejects.toMatchObject({ name: "AbortError" });
     await scryfallGet("/cards/autocomplete?q=ring");
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a stuck group", () => {
+  it("keeps the group paused when the request waiting out a 429 is aborted", async () => {
+    const start = Date.now();
+    const times: number[] = [];
+    const responses = [tooMany()];
+    fetchMock.mockImplementation(async () => { times.push(Date.now() - start); return responses.shift() ?? ok(); });
+    const ctrl = new AbortController();
+    const first = scryfallGet("/cards/search?q=sol", { signal: ctrl.signal });
+    const firstSettled = expect(first).rejects.toMatchObject({ name: "AbortError" });
+    await vi.advanceTimersByTimeAsync(0); // the 429 lands; the pause starts
+    const second = scryfallGet("/cards/named?fuzzy=sol");
+    ctrl.abort();
+    await firstSettled;
+    await vi.advanceTimersByTimeAsync(31_000);
+    await second;
+    expect(times).toEqual([0, 30_000]);
+  });
+
+  it("gives up on a request that never answers, so the group moves on", async () => {
+    const start = Date.now();
+    const times: number[] = [];
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) => {
+      times.push(Date.now() - start);
+      if (times.length > 1) return Promise.resolve(ok());
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+      });
+    });
+    const hung = scryfallPost("/cards/collection", { identifiers: [] });
+    const hungSettled = expect(hung).rejects.toMatchObject({ name: "TimeoutError" });
+    const next = scryfallPost("/cards/collection", { identifiers: [] });
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 500);
+    await hungSettled;
+    await next;
+    expect(times).toEqual([0, REQUEST_TIMEOUT_MS]);
+  });
+});
+
+describe("double 429 on a GET", () => {
+  it("isn't cached", async () => {
+    fetchMock.mockResolvedValueOnce(tooMany()).mockResolvedValueOnce(tooMany());
+    const first = scryfallGet("/cards/autocomplete?q=sol");
+    const settled = expect(first).rejects.toThrow(ScryfallBusyError);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await settled;
+    const again = scryfallGet("/cards/autocomplete?q=sol");
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await again).toMatchObject({ ok: true });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });

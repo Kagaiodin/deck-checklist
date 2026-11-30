@@ -92,10 +92,9 @@ export async function refreshDeckPrices(cards: Card[]): Promise<PriceRefreshResu
   for (let i = 0; i < ids.length; i += SCRYFALL_BATCH_SIZE) {
     const identifiers = ids.slice(i, i + SCRYFALL_BATCH_SIZE).map(id => ({ id }));
     try {
-      const res = await scryfallPost("/cards/collection", { identifiers });
+      const res = await scryfallPost<{ data?: { id: string; prices?: ScryfallUsdPrices }[] }>("/cards/collection", { identifiers });
       if (!res.ok) { ok = false; continue; }
-      const body = res.body as { data?: { id: string; prices?: ScryfallUsdPrices }[] } | null;
-      for (const sc of body?.data ?? []) prices[sc.id] = pickUsdPrice(sc.prices) ?? null;
+      for (const sc of res.body?.data ?? []) prices[sc.id] = pickUsdPrice(sc.prices) ?? null;
     } catch (e) {
       if (e instanceof ScryfallBusyError) return { prices, ok: false, busy: true };
       ok = false;

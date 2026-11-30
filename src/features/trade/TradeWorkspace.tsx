@@ -120,12 +120,12 @@ export function TradeWorkspace({ initial, snapshotAt, collection, decks, onForke
     showToast(`Added ${card.name}`);
   }
 
-  function addFromCollection(cards: Omit<TradeCard, "id">[]) {
+  function addFromCollection(cards: Omit<TradeCard, "id">[], { scryfallBusy }: { scryfallBusy: boolean }) {
     t.addCards("mine", cards);
     setSheet(null);
     const unpriced = cards.filter((c) => c.basePrice === null).length;
     showToast(
-      `Added ${cards.length} from collection${unpriced ? ` · ${unpriced} without a price` : ""}`,
+      `Added ${cards.length} from collection${unpriced ? ` · ${unpriced} without a price` : ""}${scryfallBusy ? `. ${SCRYFALL_BUSY_MESSAGE}` : ""}`,
       { label: "Undo", onClick: () => tRef.current.undo() }
     );
   }

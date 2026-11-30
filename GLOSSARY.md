@@ -49,6 +49,10 @@ _Avoid_: List, import text
 **Deck import**:
 Turning a Decklist into a new deck: each card is looked up on Scryfall and tagged from the Collection. Not to be confused with importing a Backup.
 
+**Extra info**:
+What a deck's cards bring along beyond the cards themselves: the tokens they make, and printings that carry a different name (a flavor name). Looked up on Scryfall once, after a Deck import, and shown in the deck's Extra Info section.
+_Avoid_: Deck extras, enrichment (in UI text)
+
 **Deck error**:
 A Decklist line Scryfall couldn't match. It stays queued on its deck until the user remaps it to a real card or dismisses it.
 

@@ -6,7 +6,7 @@ import { DECKS_KEY } from "../store/storageKeys";
 import { ScryfallBusyError } from "../utils/scryfallClient";
 import type { Card, Deck } from "../types/index";
 
-// App-level: the background Scryfall work a deck triggers (price refresh, deck extras) says so
+// App-level: the background Scryfall work a deck triggers (price refresh, Extra info) says so
 // when it fails, instead of failing silently.
 
 const refreshDeckPrices = vi.hoisted(() => vi.fn());
@@ -51,17 +51,17 @@ describe("background Scryfall failures", () => {
     expect(await screen.findByText("Scryfall is busy, try again shortly")).toBeInTheDocument();
   });
 
-  it("says Scryfall is busy when loading a new deck's extras is refused", async () => {
+  it("says Scryfall is busy when loading a new deck's Extra info is refused", async () => {
     enrichDeckExtraInfo.mockRejectedValue(new ScryfallBusyError());
     renderApp();
     await importDeck();
     expect(await screen.findByText("Scryfall is busy, try again shortly")).toBeInTheDocument();
   });
 
-  it("says the deck extras didn't load when enrichment fails for another reason", async () => {
+  it("says the Extra info didn't load when the lookup fails for another reason", async () => {
     enrichDeckExtraInfo.mockRejectedValue(new Error("Scryfall error 500"));
     renderApp();
     await importDeck();
-    expect(await screen.findByText("Couldn't load deck extras")).toBeInTheDocument();
+    expect(await screen.findByText("Couldn't load Extra Info")).toBeInTheDocument();
   });
 });

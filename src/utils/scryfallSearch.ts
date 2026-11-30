@@ -53,22 +53,22 @@ export async function autocomplete(query: string, signal?: AbortSignal): Promise
   if (q.length < 2) return [];
   let res;
   try {
-    res = await scryfallGet(`/cards/autocomplete?q=${encodeURIComponent(q)}`, { signal });
+    res = await scryfallGet<{ data?: string[] }>(`/cards/autocomplete?q=${encodeURIComponent(q)}`, { signal });
   } catch (e) {
     if (e instanceof ScryfallBusyError) return [];
     throw e;
   }
   if (!res.ok) return [];
-  return (res.body as { data?: string[] } | null)?.data ?? [];
+  return res.body?.data ?? [];
 }
 
 /** Every printing of an exact card name, newest first. Empty when nothing matches (Scryfall 404). */
 export async function searchPrintings(name: string, signal?: AbortSignal): Promise<ScryfallPrinting[]> {
   const q = encodeURIComponent(`!"${name.replace(/"/g, "")}"`);
-  const res = await scryfallGet(`/cards/search?q=${q}&unique=prints&order=released`, { signal });
+  const res = await scryfallGet<{ data?: ScryfallPrintingRaw[] }>(`/cards/search?q=${q}&unique=prints&order=released`, { signal });
   if (res.status === 404) return [];
   if (!res.ok) throw new Error(`Scryfall error ${res.status}`);
-  return ((res.body as { data?: ScryfallPrintingRaw[] } | null)?.data ?? []).map(toScryfallPrinting);
+  return (res.body?.data ?? []).map(toScryfallPrinting);
 }
 
 export interface PriceLookup {
@@ -91,13 +91,13 @@ export async function fetchPrices(lookups: PriceLookup[]): Promise<Map<string, S
   for (let i = 0; i < lookups.length; i += BATCH_SIZE) {
     const chunk = lookups.slice(i, i + BATCH_SIZE);
     try {
-      const res = await scryfallPost("/cards/collection", {
+      const res = await scryfallPost<{ data?: ScryfallPrintingRaw[] }>("/cards/collection", {
         identifiers: chunk.map((l) =>
           l.scryfallId ? { id: l.scryfallId } : { set: l.set.toLowerCase(), collector_number: l.collectorNumber }
         ),
       });
       if (!res.ok) continue;
-      for (const raw of (res.body as { data?: ScryfallPrintingRaw[] } | null)?.data ?? []) {
+      for (const raw of res.body?.data ?? []) {
         const p = toScryfallPrinting(raw);
         out.set(p.scryfallId, p);
         out.set(`${p.set.toLowerCase()}:${p.collectorNumber}`, p);

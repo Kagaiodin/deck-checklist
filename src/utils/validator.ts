@@ -43,18 +43,19 @@ interface ScryfallCollectionResponse {
 const SCRYFALL_BATCH_SIZE = 75;
 
 async function fetchFuzzy(name: string): Promise<ScryfallCard | null> {
-  const res = await scryfallGet(`/cards/named?fuzzy=${encodeURIComponent(name)}`);
-  return res.ok ? (res.body as ScryfallCard) : null;
+  const res = await scryfallGet<ScryfallCard>(`/cards/named?fuzzy=${encodeURIComponent(name)}`);
+  return res.ok ? res.body : null;
 }
 
 /** One /cards/collection batch. Throws on a failed batch, ScryfallBusyError included. */
-async function fetchBatch<T>(identifiers: object[]): Promise<T> {
-  const res = await scryfallPost("/cards/collection", { identifiers });
-  if (!res.ok) {
+async function fetchBatch<T>(identifiers: ({ name: string } | { id: string })[]): Promise<T> {
+  const res = await scryfallPost<T>("/cards/collection", { identifiers });
+  if (!res.ok || res.body === null) {
+    // An error response carries Scryfall's error shape, not T.
     const err = res.body as ScryfallNotFound | null;
     throw new Error(err?.details ?? `Scryfall error ${res.status}`);
   }
-  return res.body as T;
+  return res.body;
 }
 
 /**

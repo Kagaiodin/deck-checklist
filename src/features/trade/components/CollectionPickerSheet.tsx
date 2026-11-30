@@ -3,6 +3,7 @@ import type { Collection, Deck } from "../../../types/index";
 import type { Finish, TradeCard } from "../../../types/trade";
 import { basePriceFor } from "../../../utils/tradePricing";
 import { fetchPrices, priceKey, searchPrintings, type ScryfallPrinting } from "../../../utils/scryfallSearch";
+import { ScryfallBusyError } from "../../../utils/scryfallClient";
 import { collectionEntries } from "../collectionMatch";
 import { FINISH_LABEL, displayName } from "../format";
 import { PlusIcon } from "./TradeIcons";
@@ -13,7 +14,8 @@ const MAX_ROWS = 100;
 interface CollectionPickerSheetProps {
   collection: Collection;
   decks: Deck[];
-  onAdd: (cards: Omit<TradeCard, "id">[]) => void;
+  /** `scryfallBusy`: Scryfall refused the price lookup, so the cards were added unpriced. */
+  onAdd: (cards: Omit<TradeCard, "id">[], status: { scryfallBusy: boolean }) => void;
   onClose: () => void;
 }
 
@@ -48,10 +50,15 @@ export function CollectionPickerSheet({ collection, decks, onAdd, onClose }: Col
     setAdding(true);
     const chosen = collectionEntries(collection).filter((e) => selected[e.id]);
     const known = chosen.filter((e) => e.printing.set && e.printing.collectorNumber);
-    // A busy Scryfall adds the cards unpriced, as a failed batch already does.
+    // A busy Scryfall adds the cards unpriced, as a failed batch already does, and says so.
+    let scryfallBusy = false;
     const prices = known.length
       ? await fetchPrices(known.map((e) => ({ set: e.printing.set!, collectorNumber: e.printing.collectorNumber! })))
-        .catch(() => new Map<string, ScryfallPrinting>())
+        .catch((e: unknown) => {
+          if (!(e instanceof ScryfallBusyError)) throw e;
+          scryfallBusy = true;
+          return new Map<string, ScryfallPrinting>();
+        })
       : new Map<string, ScryfallPrinting>();
 
     const cards = await Promise.all(
@@ -80,7 +87,7 @@ export function CollectionPickerSheet({ collection, decks, onAdd, onClose }: Col
         };
       })
     );
-    onAdd(cards);
+    onAdd(cards, { scryfallBusy });
   }
 
   return (
